@@ -50,13 +50,12 @@ class StenographMachine(ThreadedStenotypeBase):
         self._error()
         while not self.finished.wait(0.25):
             try:
-                self._initializing()
                 if self._transport.connect() is False:
                     continue
             except Exception as e:
                 log.debug("Stenograph writer exception: %s" % e)
-                self._error()
             else:
+                self._initializing()
                 break
 
     def _send_receive(self, request):
