@@ -32,13 +32,16 @@ class Event:
     def set(self):
         self.stopped = True
 
+    def clear(self):
+        self.stopped = False
+
     def wait(self, timeout):
         self.waits.append(timeout)
         return self.stopped
 
 
 class ReadingTests(unittest.TestCase):
-    def run_script(self, script, notify=None):
+    def run_script(self, script, notify=None, connections=None):
         script = deque(script)
         transport = Mock()
         machine = StenographMachine(transport, {})
@@ -59,9 +62,30 @@ class ReadingTests(unittest.TestCase):
                 raise response
             return response
         transport.send_receive.side_effect = exchange
-        machine.run()
+        if connections is None:
+            machine.run()
+        else:
+            transport.connect.side_effect = connections
+            machine.start = machine.run  # Run the capture thread synchronously.
+            machine.start_capture()
         self.assertFalse(script)
         return machine, transport, delivered, states
+
+    def test_absent_writer_stays_disconnected_until_plugged_in(self):
+        _, transport, _, states = self.run_script([
+            (OPEN, 65, NoRealtimeFileException(confirmed_open=True)), (OPEN, 65, STOP),
+        ], connections=[False, False, False, True])
+        self.assertEqual(transport.connect.call_count, 4)
+        self.assertEqual(states, ['initializing', 'disconnected', 'initializing', 'connected'])
+
+    def test_unplug_retries_quietly_until_writer_returns(self):
+        _, _, _, states = self.run_script([
+            (OPEN, 65, NoRealtimeFileException(confirmed_open=True)),
+            (OPEN, 65, ConnectionError('unplugged')),
+            (OPEN, 65, NoRealtimeFileException(confirmed_open=True)), (OPEN, 65, STOP),
+        ], connections=[True, False, ConnectionError('busy'), True])
+        self.assertEqual(states, ['initializing', 'connected', 'disconnected',
+                                  'initializing', 'connected'])
 
     def test_new_file_first_batch_is_delivered_before_empty_read(self):
         machine, transport, delivered, _ = self.run_script([
